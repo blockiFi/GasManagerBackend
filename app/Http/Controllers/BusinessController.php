@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Business;
 use App\Models\Business_User;
+use App\Services\SubscriptionService;
 
 use Auth;
 use Validator;
@@ -43,6 +44,8 @@ class BusinessController extends Controller
       $userBusiness->business_id = $business->id;
       $userBusiness->user_id = Auth::user()->id;
       $userBusiness->save();
+
+      app(SubscriptionService::class)->createTrialForNewBusiness($business);
 
       $response['data'] = $business;
       $response['message'] = 'Business Created Successfully!!!';

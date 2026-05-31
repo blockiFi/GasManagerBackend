@@ -215,7 +215,7 @@ class WhatsAppController extends Controller
             if (!$user) {
                 $this->whatsappService->sendMessage(
                     $phoneNumber,
-                    "❌ No account found with email: {$email}\n\nPlease make sure you're using the email address associated with your Gas Manager account.\n\nIf you don't have an account, please contact your administrator."
+                    "❌ No account found with email: {$email}\n\nPlease make sure you're using the email address associated with your Pump Master account.\n\nIf you don't have an account, please contact your administrator."
                 );
                 return;
             }
@@ -255,7 +255,7 @@ class WhatsAppController extends Controller
                 // First interaction - ask for email
                 $this->whatsappService->sendMessage(
                     $phoneNumber,
-                    "🔐 Welcome to Gas Manager!\n\nTo get started, please send your registered email address.\n\nThis will be used to link your WhatsApp number to your account."
+                    "🔐 Welcome to Pump Master!\n\nTo get started, please send your registered email address.\n\nThis will be used to link your WhatsApp number to your account."
                 );
             }
         }
@@ -472,7 +472,7 @@ class WhatsAppController extends Controller
             $phoneNumber,
             'Select Location',
             'Please select a location:',
-            'Gas Manager',
+            'Pump Master',
             $sections
         );
     }
@@ -564,7 +564,7 @@ class WhatsAppController extends Controller
             $phoneNumber,
             'Select Dispenser',
             "Please select a dispenser for {$location->name}:",
-            'Gas Manager',
+            'Pump Master',
             $sections
         );
     }

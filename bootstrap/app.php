@@ -15,7 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         //
         $middleware->alias([
             'BusinessOwner' => \App\Http\Middleware\BusinessOwner::class,
-            'businessManager' => \App\Http\Middleware\businessManager::class
+            'businessManager' => \App\Http\Middleware\businessManager::class,
+            'subscribed' => \App\Http\Middleware\ActiveSubscription::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

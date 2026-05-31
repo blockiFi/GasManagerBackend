@@ -184,10 +184,7 @@ public function getProfit($sales = []) {
         foreach($sales as $key => $sale){
         $supply = Supply::find($sale->supply_id);
 
-        $qty = $supply ? (float) $supply->quantity : 0.0;
-        $unitPrice = $supply
-            ? ($qty > 0 ? (float) $supply->amount / $qty : 0.0)
-            : 1.0;
+        $unitPrice = $supply ? $supply->unitCost() : 1.0;
         $cost = $unitPrice * $sale->kg_quantity;
         $totalSales = $totalSales + $sale->amount;
         $totalKg = $totalKg + $sale->kg_quantity;
@@ -264,7 +261,7 @@ public function getProfit($sales = []) {
     $excessPorifit = 0;
     foreach($supply as $sup){
         $excessKg = $excessKg + $sup->excess_kg;
-        $profit = $sup->excess_kg * $sup->amount / $sup->quantity;
+        $profit = $sup->excess_kg * $sup->unitCost();
         $excessPorifit = $excessPorifit + $profit;
     }
 
@@ -357,7 +354,7 @@ foreach($sales as $key => $sale){
     $sales[$key]["supply"] =  $sale->supply;
     
     $sales[$key]["expected_sales_amount"] = $sale->kg_quantity * $sale->Price->price;
-    $priceDif =     ((($unitPrice)) - ($sale->supply['amount'] /$sale->supply['quantity']));
+    $priceDif = $unitPrice - $sale->supply->unitCost();
     $sales[$key]["profit"]  = $priceDif * $sale->kg_quantity;
 
      

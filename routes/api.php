@@ -14,7 +14,11 @@ use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplyController;
 use App\Http\Controllers\BusinessUserController;
 use App\Http\Controllers\ImageAnalysisController;
+use App\Http\Controllers\SubscriptionController;
+use App\Http\Controllers\MeController;
 use App\Http\Controllers\WhatsAppController;
+
+Route::post('/subscription/webhook', [SubscriptionController::class, 'webhook']);
 
 Route::get('/user', function (Request $request) {
     return $request->user();
@@ -33,10 +37,15 @@ Route::post('/login', [AuthController::class, 'Login'])->middleware('throttle:lo
 
 
 Route::middleware( ['auth:sanctum' ])->group(function () {
+    Route::get('/me/permissions', [MeController::class, 'permissions']);
+    Route::get('/subscription', [SubscriptionController::class, 'show']);
+    Route::post('/subscription/initialize', [SubscriptionController::class, 'initialize'])->middleware('BusinessOwner');
+    Route::post('/subscription/verify', [SubscriptionController::class, 'verify']);
+
     Route::post('/analyze-image', [ImageAnalysisController::class, 'upload'])
         ->middleware('throttle:analyze-image');
     Route::post('/register_business', [BusinessController::class, 'createBusiness']);
-    Route::middleware( ['BusinessOwner'])->group(function () {
+    Route::middleware( ['subscribed', 'BusinessOwner'])->group(function () {
         
         Route::post('/update_business', [BusinessController::class, 'updateBusiness']);
        
@@ -61,7 +70,7 @@ Route::middleware( ['auth:sanctum' ])->group(function () {
         Route::post('/business/users/add_employee', [BusinessUserController::class, 'AddEmployee']);
         
     });
-    Route::middleware( ['businessManager'])->group(function () {
+    Route::middleware( ['subscribed', 'businessManager'])->group(function () {
         
         Route::post('/get_business/operational_cost/{range?}', [OperationCostController::class, 'getOperationCost']);
         Route::post('/get_business/operational_cost_details', [OperationCostController::class, 'getAllLocationCostSummery']);
@@ -90,29 +99,30 @@ Route::middleware( ['auth:sanctum' ])->group(function () {
         
     });   
 
-    Route::post('/get_business/locations/{withDispenser?}', [LocationController::class, 'getBusinessLocations']);
-    Route::post('/business/location/{with_price}', [LocationController::class, 'getBusinessLocationsWithPrice']);
+    Route::middleware(['subscribed'])->group(function () {
+        Route::post('/get_business/locations/{withDispenser?}', [LocationController::class, 'getBusinessLocations']);
+        Route::post('/business/location/{with_price}', [LocationController::class, 'getBusinessLocationsWithPrice']);
+        Route::get('/get_business/sales', [BusinessController::class, 'getUserBusinessWithSales']);
+
+        Route::get('/get_business/all_dispenser', [DispenserController::class, 'getAllBusinessDispensers']);
+        Route::get('/get_business/get_sales_profit/{supply_id}', [SalesController::class, 'getSalesProfit']);
+        Route::post('/get_business/get_sales_between', [SalesController::class, 'getSalesBetween']);
+        Route::post('/get_business/get_sales_data', [SalesController::class, 'getSalesBreakdown']);
+        Route::post('/get_business/get_month_sales_data', [SalesController::class, 'getMonthSales']);
+        Route::post('/get_business/sales_by_group' , [SalesController::class , 'getSalesGroupedByWeeks']);
+
+        Route::get('/get_business/settings/{withBusiness?}', [SettingsController::class, 'getGeneralSettings']);
+
+        Route::post('/business/settings/add_setting', [SettingsController::class, 'addSeting']);
+        Route::post('/business/settings/initialize_business_settings', [SettingsController::class, 'initializeBusinessSettings']);
+        Route::post('/business/settings/set_business_setting', [SettingsController::class, 'setBusinessSetting']);
+        Route::post('/business/settings/get_business_setting', [SettingsController::class, 'getBusinessSetings']);
+
+        Route::post('/get_business/settings/get_settings', [SettingsController::class, 'getUserBusinessSetings']);
+        Route::post('/get_business/settings/update_settings', [SettingsController::class, 'UpdateUserBusinessSetings']);
+    });
+
     Route::get('/get_business', [BusinessController::class, 'getUserBusiness']);
-    Route::get('/get_business/sales', [BusinessController::class, 'getUserBusinessWithSales']);
-    
-    Route::get('/get_business/all_dispenser', [DispenserController::class, 'getAllBusinessDispensers']);
-    Route::get('/get_business/get_sales_profit/{supply_id}', [SalesController::class, 'getSalesProfit']);
-    Route::post('/get_business/get_sales_between', [SalesController::class, 'getSalesBetween']);
-    Route::post('/get_business/get_sales_data', [SalesController::class, 'getSalesBreakdown']);
-    Route::post('/get_business/get_month_sales_data', [SalesController::class, 'getMonthSales']);
-    Route::post('/get_business/sales_by_group' , [SalesController::class , 'getSalesGroupedByWeeks']);
-
-    Route::get('/get_business/settings/{withBusiness?}', [SettingsController::class, 'getGeneralSettings']);
-
-    Route::post('/business/settings/add_setting', [SettingsController::class, 'addSeting']);
-    Route::post('/business/settings/initialize_business_settings', [SettingsController::class, 'initializeBusinessSettings']);
-    Route::post('/business/settings/set_business_setting', [SettingsController::class, 'setBusinessSetting']);
-    Route::post('/business/settings/get_business_setting', [SettingsController::class, 'getBusinessSetings']);
-
-
-
-    Route::post('/get_business/settings/get_settings', [SettingsController::class, 'getUserBusinessSetings']);
-    Route::post('/get_business/settings/update_settings', [SettingsController::class, 'UpdateUserBusinessSetings']);
 
 
    
