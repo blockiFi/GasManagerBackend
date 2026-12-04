@@ -6,7 +6,7 @@ use Illuminate\Http\Request;
 use App\Services\WhatsAppService;
 use App\Services\OTPService;
 use App\Services\WhatsAppConversationService;
-use App\Services\OpenAIService;
+use App\Services\AI\MeterReadingService;
 use App\Models\User;
 use App\Models\Location;
 use App\Models\Dispenser;
@@ -28,18 +28,18 @@ class WhatsAppController extends Controller
     protected $whatsappService;
     protected $otpService;
     protected $conversationService;
-    protected $openAIService;
+    protected $meterReading;
 
     public function __construct(
         WhatsAppService $whatsappService,
         OTPService $otpService,
         WhatsAppConversationService $conversationService,
-        OpenAIService $openAIService
+        MeterReadingService $meterReading
     ) {
         $this->whatsappService = $whatsappService;
         $this->otpService = $otpService;
         $this->conversationService = $conversationService;
-        $this->openAIService = $openAIService;
+        $this->meterReading = $meterReading;
     }
 
     /**
@@ -290,8 +290,7 @@ class WhatsAppController extends Controller
 
             // Process image with AI
             $imagePath = storage_path('app/temp/' . basename($imageUrl));
-            $response = $this->openAIService->analyzeImage($imagePath);
-            $text = $response['choices'][0]['message']['content'] ?? '';
+            $text = $this->meterReading->analyzeImage($imagePath);
 
             if (Str::contains($text, 'null')) {
                 $this->whatsappService->sendMessage(

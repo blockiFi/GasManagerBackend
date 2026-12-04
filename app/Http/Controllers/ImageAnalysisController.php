@@ -2,14 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\OpenAIService;
+use App\Services\AI\MeterReadingService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
 class ImageAnalysisController extends Controller
 {
-    public function __construct(protected OpenAIService $openAIService) {}
+    public function __construct(protected MeterReadingService $meterReading) {}
 
     public function upload(Request $request)
     {
@@ -25,8 +26,16 @@ class ImageAnalysisController extends Controller
         }
         $imagePath = $request->file('image')->getRealPath();
 
-        $response = $this->openAIService->analyzeImage($imagePath);
-        $text = $response['choices'][0]['message']['content'];
+        try {
+            $text = $this->meterReading->analyzeImage($imagePath);
+        } catch (\Throwable $e) {
+            Log::error('Meter image analysis failed', ['error' => $e->getMessage()]);
+
+            return response()->json([
+                'code' => 502,
+                'errors' => ['Could not analyze the image right now. Please try again.'],
+            ], 502);
+        }
         if (Str::contains($text, 'null')) {
             $res['code'] = 400;
             $res['errors'] = ['Image does not contain the required numeric data'];

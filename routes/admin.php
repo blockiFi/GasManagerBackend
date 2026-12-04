@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminUserController;
+use App\Http\Controllers\Admin\AiActionController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\BusinessController;
@@ -51,6 +52,9 @@ Route::middleware(['auth:admin'])->group(function () {
         Route::put('/settings/{id}', [SettingController::class, 'update']);
         Route::delete('/settings/{id}', [SettingController::class, 'destroy']);
     });
+
+    Route::get('/ai-actions', [AiActionController::class, 'index']);
+    Route::put('/ai-actions/{action}', [AiActionController::class, 'update'])->middleware('admin.write');
 
     Route::get('/admins', [AdminUserController::class, 'index'])->middleware('admin.role:superadmin');
     Route::middleware(['admin.role:superadmin', 'admin.write'])->group(function () {
