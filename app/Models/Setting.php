@@ -9,6 +9,8 @@ class Setting extends Model
 {
     use HasFactory;
 
+    protected $fillable = ['name', 'type', 'default'];
+
     public function Settings(): HasMany
     {
         return $this->hasMany(Business_Setting::class);

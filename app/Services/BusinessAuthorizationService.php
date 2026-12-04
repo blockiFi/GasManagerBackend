@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Business;
 use App\Models\Business_User;
+use App\Models\BusinessUserRole;
 use App\Models\Location;
 use App\Models\Sale;
 use App\Models\Supply;
@@ -30,11 +31,14 @@ class BusinessAuthorizationService
             return true;
         }
 
-        return $this->managesAnyLocationInBusiness($user, $businessId);
+        return BusinessUserRole::query()
+            ->where('user_id', (string) $user->id)
+            ->where('business_id', (string) $businessId)
+            ->exists();
     }
 
     /**
-     * Owner or explicit business membership (not location-manager-only).
+     * Owner or explicit business membership (not role-only without pivot).
      */
     public function userHasFullBusinessScope(User $user, mixed $businessId): bool
     {
@@ -47,7 +51,15 @@ class BusinessAuthorizationService
             return true;
         }
 
-        return $this->hasBusinessMembership($user, $businessId);
+        if ($this->hasBusinessMembership($user, $businessId)) {
+            return true;
+        }
+
+        return BusinessUserRole::query()
+            ->where('user_id', (string) $user->id)
+            ->where('business_id', (string) $businessId)
+            ->whereNull('location_id')
+            ->exists();
     }
 
     public function userCanAccessLocation(User $user, mixed $businessId, mixed $locationId): bool
@@ -65,13 +77,15 @@ class BusinessAuthorizationService
             return true;
         }
 
-        if ($this->hasBusinessMembership($user, $businessId)) {
+        if ($this->userHasGlobalRoleScope($user, $businessId)) {
             return true;
         }
 
-        $location = Location::where('id', $locationId)->where('business_id', $businessId)->first();
-
-        return $location && (string) $location->manager_id === (string) $user->id;
+        return BusinessUserRole::query()
+            ->where('user_id', (string) $user->id)
+            ->where('business_id', (string) $businessId)
+            ->where('location_id', (string) $locationId)
+            ->exists();
     }
 
     public function userCanAccessSupply(User $user, mixed $supplyId): bool
@@ -89,15 +103,23 @@ class BusinessAuthorizationService
      */
     public function userAccessibleLocationIds(User $user, mixed $businessId): ?array
     {
-        if ($this->userHasFullBusinessScope($user, $businessId)) {
+        $business = Business::find($businessId);
+        if ($business && $this->isOwner($user, $business)) {
             return null;
         }
 
-        return Location::query()
-            ->where('business_id', $businessId)
-            ->where('manager_id', (string) $user->id)
-            ->pluck('id')
+        if ($this->userHasGlobalRoleScope($user, $businessId)) {
+            return null;
+        }
+
+        return BusinessUserRole::query()
+            ->where('user_id', (string) $user->id)
+            ->where('business_id', (string) $businessId)
+            ->whereNotNull('location_id')
+            ->pluck('location_id')
             ->map(fn ($id) => (string) $id)
+            ->unique()
+            ->values()
             ->all();
     }
 
@@ -121,10 +143,12 @@ class BusinessAuthorizationService
         return Business_User::where('user_id', $user->id)->where('business_id', $businessId)->exists();
     }
 
-    protected function managesAnyLocationInBusiness(User $user, mixed $businessId): bool
+    protected function userHasGlobalRoleScope(User $user, mixed $businessId): bool
     {
-        return Location::where('business_id', $businessId)
-            ->where('manager_id', (string) $user->id)
+        return BusinessUserRole::query()
+            ->where('user_id', (string) $user->id)
+            ->where('business_id', (string) $businessId)
+            ->whereNull('location_id')
             ->exists();
     }
 }

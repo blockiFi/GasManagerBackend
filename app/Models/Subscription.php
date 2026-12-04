@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Plan;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -59,15 +60,25 @@ class Subscription extends Model
             return null;
         }
 
-        $plan = config("plans.{$this->plan_key}");
+        $plan = Plan::findByKey($this->plan_key);
+        if ($plan) {
+            return $plan->max_locations;
+        }
 
-        return $plan['max_locations'] ?? null;
+        $config = config("plans.{$this->plan_key}");
+
+        return $config['max_locations'] ?? null;
     }
 
     public static function planConfig(?string $planKey): ?array
     {
         if (! $planKey) {
             return null;
+        }
+
+        $plan = Plan::findByKey($planKey);
+        if ($plan) {
+            return $plan->toConfigArray();
         }
 
         return config("plans.{$planKey}");

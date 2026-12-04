@@ -14,6 +14,8 @@ use Carbon\Carbon;
 use App\Models\Sale_Reciept;
 use App\Models\Supply;
 use App\Models\Dispenser;
+use App\Models\Tank;
+use App\Support\TankInventoryResolver;
 use App\Exceptions\AddSaleValidationFailure;
 use App\Http\Requests\AddSalesRequest;
 use App\Http\Requests\GetSalesGroupedByWeeksRequest;
@@ -373,6 +375,14 @@ return response()->json($response ,200);
         if ($denied = $this->denyUnlessCanAccessBusinessAndLocation($request)) {
             return $denied;
         }
+        if ($denied = $this->denyUnlessHasCapability($request, 'sales.add')) {
+            return $denied;
+        }
+        if ($request->boolean('override_price')) {
+            if ($denied = $this->denyUnlessHasCapability($request, 'sales.override_price')) {
+                return $denied;
+            }
+        }
 
         try {
             app(AddSaleService::class)->add(array_merge(
@@ -383,6 +393,7 @@ return response()->json($response ,200);
             return response()->json([
                 'code' => $e->status,
                 'errors' => $e->errors,
+                'error_type' => $e->type,
             ], $e->status);
         }
 
@@ -404,6 +415,9 @@ public function  uploadReciept(Request $request){
         return response()->json($response ,400);
   }
     if ($denied = $this->denyUnlessCanAccessBusinessAndLocation($request)) {
+        return $denied;
+    }
+    if ($denied = $this->denyUnlessHasCapability($request, 'sales.upload_receipt')) {
         return $denied;
     }
 
@@ -514,6 +528,9 @@ public function editSaleDate(Request $request)
     if ($denied = $this->denyUnlessCanAccessBusinessAndLocation($request)) {
         return $denied;
     }
+    if ($denied = $this->denyUnlessHasCapability($request, 'sales.edit_date')) {
+        return $denied;
+    }
 
     $sale = Sale::find($request->sales_id);
     if (! $sale || (string) $sale->business_id !== (string) $request->business_id
@@ -559,6 +576,9 @@ public function editSaleDate(Request $request)
         if ($denied = $this->denyUnlessCanAccessBusinessAndLocation($request)) {
             return $denied;
         }
+        if ($denied = $this->denyUnlessHasCapability($request, 'sales.reverse')) {
+            return $denied;
+        }
 
         try {
             return DB::transaction(function () use ($request) {
@@ -598,9 +618,15 @@ public function editSaleDate(Request $request)
                 $qty = max((float) $supply->quantity, 1.0);
 
                 if ((int) $supply->sold === 0) {
-                    $supply->available_quantity = (int) round((float) $supply->available_quantity + $kg);
-                    $supply->prev_quantity = $supply->available_quantity;
-                    $supply->save();
+                    if ($supply->isUnlimited()) {
+                        $unitCost = $supply->unitCost();
+                        $supply->profit = (float) ($supply->profit ?? 0) - ((float) $sale->amount - ($kg * $unitCost));
+                        $supply->save();
+                    } else {
+                        $supply->available_quantity = (int) round((float) $supply->available_quantity + $kg);
+                        $supply->prev_quantity = $supply->available_quantity;
+                        $supply->save();
+                    }
                 } else {
                     $otherKgSum = (float) Sale::query()
                         ->where('supply_id', '=', $supply->id)
@@ -628,10 +654,14 @@ public function editSaleDate(Request $request)
                     }
                 }
 
-                $restored = (float) $dispenser->prev_level;
-                $dispenser->current_level = $restored;
-                $dispenser->prev_level = $restored;
-                $dispenser->save();
+                $tank = TankInventoryResolver::tankForDispenser($dispenser);
+                if ($tank) {
+                    $restored = (float) $tank->prev_level;
+                    $tank->current_level = (string) $restored;
+                    $tank->prev_level = (string) $restored;
+                    $tank->save();
+                    TankInventoryResolver::syncDispenserTankMetadata($tank);
+                }
 
                 $receipts = Sale_Reciept::where('sales_id', '=', (string) $sale->id)->get();
                 foreach ($receipts as $reciept) {
@@ -653,7 +683,7 @@ public function editSaleDate(Request $request)
 
                 return response()->json([
                     'code' => 200,
-                    'message' => 'Latest sale reversed; dispenser level and supply remaining restored.',
+                    'message' => 'Latest sale reversed; tank level and supply remaining restored.',
                 ], 200);
             });
         } catch (HttpResponseException $e) {

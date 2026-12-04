@@ -38,6 +38,7 @@ class AddSalesRequest extends FormRequest
             'opening_kg' => ['required', 'numeric'],
             'closing_kg' => ['required', 'numeric'],
             'sales_date' => ['required', 'date'],
+            'override_price' => ['sometimes', 'boolean'],
         ];
     }
 

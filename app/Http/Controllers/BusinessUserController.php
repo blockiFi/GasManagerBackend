@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Business_User;
+use App\Models\BusinessUserRole;
 use App\Models\User;
 use Validator;
 use Str;
@@ -27,6 +28,24 @@ class BusinessUserController extends Controller
         }
       
       $businessUsers = Business_User::where("business_id" , "="  , $request->business_id)->with("user")->orderBy('created_at' , 'desc')->get();
+
+      $assignments = BusinessUserRole::query()
+          ->where('business_id', $request->business_id)
+          ->with(['role', 'location'])
+          ->get()
+          ->groupBy('user_id');
+
+      $businessUsers->each(function ($businessUser) use ($assignments) {
+          $userAssignments = $assignments->get((string) $businessUser->user_id, collect());
+          $businessUser->role_assignments = $userAssignments->map(fn (BusinessUserRole $a) => [
+              'assignment_id' => $a->id,
+              'role_id' => $a->role_id,
+              'name' => $a->role?->name,
+              'location_id' => $a->location_id,
+              'location_name' => $a->location?->name,
+          ])->values();
+      });
+
       $response['data'] = $businessUsers;
       return response()->json($response ,200); 
     }

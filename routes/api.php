@@ -6,6 +6,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BusinessController;
 use App\Http\Controllers\LocationController;
 use App\Http\Controllers\DispenserController;
+use App\Http\Controllers\TankController;
 use App\Http\Controllers\OperationCostController;
 use App\Http\Controllers\PriceController;
 use App\Http\Controllers\SalesController;
@@ -16,6 +17,7 @@ use App\Http\Controllers\BusinessUserController;
 use App\Http\Controllers\ImageAnalysisController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\MeController;
+use App\Http\Controllers\RoleController;
 use App\Http\Controllers\WhatsAppController;
 
 Route::post('/subscription/webhook', [SubscriptionController::class, 'webhook']);
@@ -38,6 +40,7 @@ Route::post('/login', [AuthController::class, 'Login'])->middleware('throttle:lo
 
 Route::middleware( ['auth:sanctum' ])->group(function () {
     Route::get('/me/permissions', [MeController::class, 'permissions']);
+    Route::get('/permissions/keys', [RoleController::class, 'permissionKeys']);
     Route::get('/subscription', [SubscriptionController::class, 'show']);
     Route::post('/subscription/initialize', [SubscriptionController::class, 'initialize'])->middleware('BusinessOwner');
     Route::post('/subscription/verify', [SubscriptionController::class, 'verify']);
@@ -45,22 +48,27 @@ Route::middleware( ['auth:sanctum' ])->group(function () {
     Route::post('/analyze-image', [ImageAnalysisController::class, 'upload'])
         ->middleware('throttle:analyze-image');
     Route::post('/register_business', [BusinessController::class, 'createBusiness']);
-    Route::middleware( ['subscribed', 'BusinessOwner'])->group(function () {
+    Route::middleware( ['subscribed', 'business.active', 'BusinessOwner'])->group(function () {
         
         Route::post('/update_business', [BusinessController::class, 'updateBusiness']);
        
         Route::post('/business/add_location', [LocationController::class, 'addBusinessLocation']);
         Route::post('/business/update_location', [LocationController::class, 'updateBusinessLocation']);
+        Route::post('/business/add_tank', [TankController::class, 'addTank']);
+        Route::post('/business/location/tanks', [TankController::class, 'getLocationTanks']);
         Route::post('/business/add_dispenser', [DispenserController::class, 'AddDispenser']);
         Route::post('/business/update_dispenser', [DispenserController::class, 'UpdateDispenser']);
         Route::post('/business/update_dispenser/active', [DispenserController::class, 'setDispenserActive']);
         Route::post('/business/update_dispenser/setting', [DispenserController::class, 'updateDispenserSaleSettings']);
+        Route::post('/business/update_tank', [DispenserController::class, 'updateTank']);
+        Route::post('/business/update_tank/setting', [DispenserController::class, 'updateTankSettings']);
         Route::post('/business/location/set_price', [PriceController::class, 'setLocationPrice']);
         Route::post('/business/location/change_manager', [LocationController::class, 'changeManager']);
         Route::post('/business/supplier/add_business_supplier', [SupplierController::class, 'addSupplier']);
         Route::post('/business/supplier/update_business_supplier', [SupplierController::class, 'updateSupplier']);
         
         Route::post('/business/supply/add_business_supply', [SupplyController::class, 'addSupply']);
+        Route::post('/business/supply/update_business_supply', [SupplyController::class, 'updatePendingSupply']);
 
         Route::post('/business/sales/confirm_sales', [SalesController::class, 'confirmSales']);
         Route::post('/business/supplier/get_business_suppliers', [SupplierController::class, 'getBisinessSupliers']);
@@ -68,10 +76,17 @@ Route::middleware( ['auth:sanctum' ])->group(function () {
         Route::post('/business/users/get_business_users', [BusinessUserController::class, 'getBusinessUsers']);
         Route::post('/business/users/reset_password', [BusinessUserController::class, 'ResetPassword']);
         Route::post('/business/users/add_employee', [BusinessUserController::class, 'AddEmployee']);
+
+        Route::get('/business/roles', [RoleController::class, 'index']);
+        Route::post('/business/roles', [RoleController::class, 'store']);
+        Route::put('/business/roles/{id}', [RoleController::class, 'update']);
+        Route::delete('/business/roles/{id}', [RoleController::class, 'destroy']);
+        Route::post('/business/users/{userId}/roles', [RoleController::class, 'assignToUser']);
+        Route::delete('/business/users/{userId}/roles/{assignmentId}', [RoleController::class, 'revokeFromUser']);
         
     });
-    Route::middleware( ['subscribed', 'businessManager'])->group(function () {
-        
+
+    Route::middleware(['subscribed', 'business.active'])->group(function () {
         Route::post('/get_business/operational_cost/{range?}', [OperationCostController::class, 'getOperationCost']);
         Route::post('/get_business/operational_cost_details', [OperationCostController::class, 'getAllLocationCostSummery']);
         Route::post('/business/location/add_operational_cost', [OperationCostController::class, 'addOperationCost']);
@@ -92,14 +107,10 @@ Route::middleware( ['auth:sanctum' ])->group(function () {
         Route::post('/business/sales/get_reciept', [SalesController::class, 'getSalesReceipts']);
         Route::post('/business/sales/edit_sale_date', [SalesController::class, 'editSaleDate']);
         Route::post('/business/sales/reverse_latest_sale', [SalesController::class, 'reverseLatestSale']);
+        Route::post('/business/dispenser/reset', [DispenserController::class, 'resetDispenser']);
         
         Route::post('/get_business/location/dispenser', [DispenserController::class, 'getLocationDispensers']);
-        
-        
-        
-    });   
 
-    Route::middleware(['subscribed'])->group(function () {
         Route::post('/get_business/locations/{withDispenser?}', [LocationController::class, 'getBusinessLocations']);
         Route::post('/business/location/{with_price}', [LocationController::class, 'getBusinessLocationsWithPrice']);
         Route::get('/get_business/sales', [BusinessController::class, 'getUserBusinessWithSales']);

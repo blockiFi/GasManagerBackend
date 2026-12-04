@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Business;
 use App\Models\Location;
 use App\Models\Subscription;
+use App\Models\Plan;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
 
@@ -41,7 +42,12 @@ class SubscriptionService
 
     public function availablePlans(): array
     {
-        return collect(config('plans', []))
+        $plans = Plan::allActiveKeyed();
+        if ($plans === []) {
+            $plans = config('plans', []);
+        }
+
+        return collect($plans)
             ->map(fn (array $plan, string $key) => array_merge(['key' => $key], $plan))
             ->values()
             ->all();

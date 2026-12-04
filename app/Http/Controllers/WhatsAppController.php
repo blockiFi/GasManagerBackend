@@ -15,6 +15,7 @@ use App\Models\Business_User;
 use App\Models\Sale;
 use App\Models\Supply;
 use App\Models\Price;
+use App\Support\TankInventoryResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
@@ -703,14 +704,8 @@ class WhatsAppController extends Controller
             $sales->status = 'confirmed';
             $sales->save();
 
-            // Update dispenser level
-            $dispenser->prev_level = $dispenser->current_level;
-            if ($sales->kg_quantity > $dispenser->current_level) {
-                $dispenser->current_level = 0;
-            } else {
-                $dispenser->current_level = $dispenser->current_level - $sales->kg_quantity;
-            }
-            $dispenser->save();
+            // Update tank level (inventory lives on tanks, not dispensers)
+            TankInventoryResolver::deductLevelForDispenser($dispenser, (float) $sales->kg_quantity);
 
             // Send success message
             $message = "✅ Sales record created successfully!\n\n";

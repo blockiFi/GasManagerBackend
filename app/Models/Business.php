@@ -11,6 +11,14 @@ class Business extends Model
 {
     use HasFactory;
 
+    protected function casts(): array
+    {
+        return [
+            'is_active' => 'boolean',
+            'suspended_at' => 'datetime',
+        ];
+    }
+
     public function Owner(): BelongsTo 
     {
         return $this->belongsTo(User::class , 'owner_id');
@@ -62,5 +70,14 @@ class Business extends Model
     {
         return $this->hasOne(Subscription::class);
     }
-    
+
+    public function roles(): HasMany
+    {
+        return $this->hasMany(BusinessRole::class, 'business_id');
+    }
+
+    public function isSuspended(): bool
+    {
+        return ! $this->is_active || $this->suspended_at !== null;
+    }
 }

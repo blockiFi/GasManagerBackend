@@ -57,10 +57,12 @@ class LocationController extends Controller
             $business['locations'] = $locations;
             $response['data'] = $business;
         } else {
-            $business['locations'] = Location::where('business_id', '=', $business->id)
-                ->where('manager_id', '=', Auth::user()->id)
-                ->with(['Manager', 'Dispensers'])
-                ->get();
+            $accessibleIds = $this->businessAuth()->userAccessibleLocationIds(Auth::user(), $business->id);
+            $query = Location::where('business_id', '=', $business->id)->with(['Manager', 'Dispensers']);
+            if ($accessibleIds !== null) {
+                $query->whereIn('id', $accessibleIds);
+            }
+            $business['locations'] = $query->get();
             $response['data'] = $business;
         }
 

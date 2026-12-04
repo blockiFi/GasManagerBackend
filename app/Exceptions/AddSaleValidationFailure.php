@@ -11,7 +11,8 @@ class AddSaleValidationFailure extends RuntimeException
      */
     public function __construct(
         public int $status,
-        public array $errors
+        public array $errors,
+        public ?string $type = null
     ) {
         parent::__construct('Add sale validation failed.');
     }
