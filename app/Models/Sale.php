@@ -18,7 +18,8 @@ class Sale extends Model
     protected function casts(): array
     {
         return [
-            'sales_date' => 'date:Y/m/d'
+            'sales_date' => 'date:Y/m/d',
+            'price_override' => 'boolean',
         ];
     }
 

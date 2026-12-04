@@ -6,7 +6,7 @@ use Illuminate\Http\Request;
 use App\Services\WhatsAppService;
 use App\Services\OTPService;
 use App\Services\WhatsAppConversationService;
-use App\Services\OpenAIService;
+use App\Services\AI\MeterReadingService;
 use App\Models\User;
 use App\Models\Location;
 use App\Models\Dispenser;
@@ -15,6 +15,7 @@ use App\Models\Business_User;
 use App\Models\Sale;
 use App\Models\Supply;
 use App\Models\Price;
+use App\Support\TankInventoryResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
@@ -27,18 +28,18 @@ class WhatsAppController extends Controller
     protected $whatsappService;
     protected $otpService;
     protected $conversationService;
-    protected $openAIService;
+    protected $meterReading;
 
     public function __construct(
         WhatsAppService $whatsappService,
         OTPService $otpService,
         WhatsAppConversationService $conversationService,
-        OpenAIService $openAIService
+        MeterReadingService $meterReading
     ) {
         $this->whatsappService = $whatsappService;
         $this->otpService = $otpService;
         $this->conversationService = $conversationService;
-        $this->openAIService = $openAIService;
+        $this->meterReading = $meterReading;
     }
 
     /**
@@ -215,7 +216,7 @@ class WhatsAppController extends Controller
             if (!$user) {
                 $this->whatsappService->sendMessage(
                     $phoneNumber,
-                    "❌ No account found with email: {$email}\n\nPlease make sure you're using the email address associated with your Gas Manager account.\n\nIf you don't have an account, please contact your administrator."
+                    "❌ No account found with email: {$email}\n\nPlease make sure you're using the email address associated with your Pump Master account.\n\nIf you don't have an account, please contact your administrator."
                 );
                 return;
             }
@@ -255,7 +256,7 @@ class WhatsAppController extends Controller
                 // First interaction - ask for email
                 $this->whatsappService->sendMessage(
                     $phoneNumber,
-                    "🔐 Welcome to Gas Manager!\n\nTo get started, please send your registered email address.\n\nThis will be used to link your WhatsApp number to your account."
+                    "🔐 Welcome to Pump Master!\n\nTo get started, please send your registered email address.\n\nThis will be used to link your WhatsApp number to your account."
                 );
             }
         }
@@ -289,8 +290,7 @@ class WhatsAppController extends Controller
 
             // Process image with AI
             $imagePath = storage_path('app/temp/' . basename($imageUrl));
-            $response = $this->openAIService->analyzeImage($imagePath);
-            $text = $response['choices'][0]['message']['content'] ?? '';
+            $text = $this->meterReading->analyzeImage($imagePath);
 
             if (Str::contains($text, 'null')) {
                 $this->whatsappService->sendMessage(
@@ -472,7 +472,7 @@ class WhatsAppController extends Controller
             $phoneNumber,
             'Select Location',
             'Please select a location:',
-            'Gas Manager',
+            'Pump Master',
             $sections
         );
     }
@@ -564,7 +564,7 @@ class WhatsAppController extends Controller
             $phoneNumber,
             'Select Dispenser',
             "Please select a dispenser for {$location->name}:",
-            'Gas Manager',
+            'Pump Master',
             $sections
         );
     }
@@ -703,14 +703,8 @@ class WhatsAppController extends Controller
             $sales->status = 'confirmed';
             $sales->save();
 
-            // Update dispenser level
-            $dispenser->prev_level = $dispenser->current_level;
-            if ($sales->kg_quantity > $dispenser->current_level) {
-                $dispenser->current_level = 0;
-            } else {
-                $dispenser->current_level = $dispenser->current_level - $sales->kg_quantity;
-            }
-            $dispenser->save();
+            // Update tank level (inventory lives on tanks, not dispensers)
+            TankInventoryResolver::deductLevelForDispenser($dispenser, (float) $sales->kg_quantity);
 
             // Send success message
             $message = "✅ Sales record created successfully!\n\n";

@@ -9,6 +9,8 @@ use App\Models\Price;
 use App\Models\Sale;
 use App\Models\Setting;
 use App\Models\Supply;
+use App\Models\Tank;
+use App\Support\TankInventoryResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -34,7 +36,8 @@ class AddSaleService
      *     opening_kg: mixed,
      *     closing_kg: mixed,
      *     sales_date: string,
-     *     user_id: int|string
+     *     user_id: int|string,
+     *     override_price?: bool
      * }  $payload
      */
     public function add(array $payload): Sale
@@ -44,6 +47,7 @@ class AddSaleService
             $locationId = (string) $payload['location_id'];
             $dispenserId = (string) $payload['dispenser_id'];
             $userId = (string) $payload['user_id'];
+            $overridePrice = (bool) ($payload['override_price'] ?? false);
 
             $dispenser = Dispenser::query()
                 ->where('id', $dispenserId)
@@ -56,27 +60,19 @@ class AddSaleService
                 $this->fail(422, ['Dispenser not found or does not belong to this location.']);
             }
 
-            $supply = Supply::query()
-                ->where('business_id', $businessId)
-                ->where('location_id', $locationId)
-                ->where('dispenser_id', $dispenserId)
-                ->where('sold', '0')
-                ->lockForUpdate()
-                ->first();
+            $dispenser->loadMissing('Tank');
 
-            if (! $supply) {
-                $supply = Supply::query()
-                    ->where('business_id', $businessId)
-                    ->where('location_id', $locationId)
-                    ->where('dispenser_id', $dispenserId)
-                    ->lockForUpdate()
-                    ->latest()
-                    ->first();
-            }
+            $supply = $this->resolveSupplyForDispenser(
+                $businessId,
+                $locationId,
+                $dispenser
+            );
 
             if (! $supply) {
                 $this->fail(422, ['No supply batch found for this dispenser. Record a supply delivery before adding sales.']);
             }
+
+            $tank = $this->lockTankForInventory($dispenser, $supply);
 
             $salesDate = Carbon::parse($payload['sales_date']);
 
@@ -90,7 +86,13 @@ class AddSaleService
                 $this->fail(400, ['No Price Available Please set sale Price']);
             }
 
-            $prevSale = $this->previousSaleForDispenser($businessId, $locationId, $dispenserId, $salesDate);
+            $prevSale = $this->previousSaleForDispenser(
+                $businessId,
+                $locationId,
+                $dispenserId,
+                $salesDate,
+                $dispenser->meter_reset_at
+            );
 
             $closingSales = (float) $payload['closing_sales'];
             $closingKg = (float) $payload['closing_kg'];
@@ -108,7 +110,8 @@ class AddSaleService
                 $this->assertPriceWithinThreshold(
                     $amount / $kgQuantity,
                     $price,
-                    $businessId
+                    $businessId,
+                    $overridePrice
                 );
 
                 $sale = new Sale;
@@ -122,6 +125,7 @@ class AddSaleService
                 $sale->amount = (string) $amount;
                 $sale->status = 'pending';
                 $sale->kg_quantity = (string) $kgQuantity;
+                $sale->price_override = $overridePrice;
             } else {
                 $openingSales = $openingSalesReq;
                 $openingKg = $openingKgReq;
@@ -133,7 +137,8 @@ class AddSaleService
                 $this->assertPriceWithinThreshold(
                     $amount / $kgQuantity,
                     $price,
-                    $businessId
+                    $businessId,
+                    $overridePrice
                 );
 
                 $sale = new Sale;
@@ -147,6 +152,7 @@ class AddSaleService
                 $sale->amount = (string) $amount;
                 $sale->status = 'pending';
                 $sale->kg_quantity = (string) $kgQuantity;
+                $sale->price_override = $overridePrice;
             }
 
             $sale->sales_date = $salesDate;
@@ -156,7 +162,7 @@ class AddSaleService
             $sale->status = '';
             $sale->save();
 
-            $this->applyDispenserLevelUpdate($dispenser, (float) $sale->kg_quantity, $supply);
+            $this->applyTankLevelUpdate($tank, $dispenser, (float) $sale->kg_quantity);
             $this->applySupplyUpdates(
                 $supply,
                 $dispenser,
@@ -166,8 +172,6 @@ class AddSaleService
                 $dispenserId
             );
 
-            $dispenser->save();
-
             return $sale->fresh();
         });
     }
@@ -175,16 +179,96 @@ class AddSaleService
     /**
      * @return never
      */
-    private function fail(int $status, array $errors): void
+    private function fail(int $status, array $errors, ?string $type = null): void
     {
-        throw new AddSaleValidationFailure($status, $errors);
+        throw new AddSaleValidationFailure($status, $errors, $type);
+    }
+
+    private function resolveSupplyForDispenser(
+        string $businessId,
+        string $locationId,
+        Dispenser $dispenser
+    ): ?Supply {
+        $dispenserId = (string) $dispenser->id;
+        $tankId = $dispenser->tank_id ? (string) $dispenser->tank_id : null;
+
+        $base = Supply::query()
+            ->where('business_id', $businessId)
+            ->where('location_id', $locationId);
+
+        if ($tankId) {
+            $open = (clone $base)
+                ->where('sold', '0')
+                ->where(function ($q) use ($tankId, $dispenserId) {
+                    $q->where('tank_id', $tankId)
+                        ->orWhere('dispenser_id', $dispenserId);
+                })
+                ->orderByRaw('CASE WHEN tank_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($open) {
+                return $open;
+            }
+
+            return (clone $base)
+                ->where(function ($q) use ($tankId, $dispenserId) {
+                    $q->where('tank_id', $tankId)
+                        ->orWhere('dispenser_id', $dispenserId);
+                })
+                ->orderByRaw('CASE WHEN tank_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+        }
+
+        $open = (clone $base)
+            ->where('dispenser_id', $dispenserId)
+            ->where('sold', '0')
+            ->lockForUpdate()
+            ->first();
+
+        if ($open) {
+            return $open;
+        }
+
+        return (clone $base)
+            ->where('dispenser_id', $dispenserId)
+            ->lockForUpdate()
+            ->latest()
+            ->first();
+    }
+
+    private function lockTankForInventory(Dispenser $dispenser, Supply $supply): ?Tank
+    {
+        $candidateIds = array_values(array_unique(array_filter([
+            $supply->tank_id ? (string) $supply->tank_id : null,
+            $dispenser->tank_id ? (string) $dispenser->tank_id : null,
+        ])));
+
+        foreach ($candidateIds as $tankId) {
+            $tank = Tank::query()
+                ->where('id', $tankId)
+                ->where('business_id', (string) $dispenser->business_id)
+                ->where('location_id', (string) $dispenser->location_id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($tank) {
+                return $tank;
+            }
+        }
+
+        return null;
     }
 
     private function previousSaleForDispenser(
         string $businessId,
         string $locationId,
         string $dispenserId,
-        Carbon $salesDate
+        Carbon $salesDate,
+        mixed $meterResetAt = null
     ): ?Sale {
         $day = $salesDate->copy()->startOfDay();
 
@@ -192,6 +276,11 @@ class AddSaleService
             ->where('business_id', '=', $businessId)
             ->where('location_id', '=', $locationId)
             ->where('dispenser_id', '=', $dispenserId);
+
+        if ($meterResetAt !== null) {
+            $resetAt = $meterResetAt instanceof Carbon ? $meterResetAt : Carbon::parse($meterResetAt);
+            $base->where('created_at', '>', $resetAt);
+        }
 
         $sameDay = (clone $base)
             ->whereDate('sales_date', '=', $day)
@@ -303,8 +392,16 @@ class AddSaleService
         }
     }
 
-    private function assertPriceWithinThreshold(float $salesPrice, Price $price, string $businessId): void
-    {
+    private function assertPriceWithinThreshold(
+        float $salesPrice,
+        Price $price,
+        string $businessId,
+        bool $override = false
+    ): void {
+        if ($override) {
+            return;
+        }
+
         if ($this->salesPriceIsWithinListThreshold($salesPrice, $price, $businessId)) {
             return;
         }
@@ -320,7 +417,7 @@ class AddSaleService
                 "{$salesPrice} is the sales price",
                 "{$priceDifference} is the difference",
                 "{$threshold} is the price threshold",
-            ]);
+            ], 'price_threshold');
         }
 
         if ($salesPrice < $listPrice && $listPrice - $salesPrice > $threshold) {
@@ -330,24 +427,23 @@ class AddSaleService
                 "{$salesPrice} is the sales price",
                 "{$threshold} is the price threshold",
                 "{$priceDifference} is the difference",
-            ]);
+            ], 'price_threshold');
         }
     }
 
-    private function applyDispenserLevelUpdate(Dispenser $dispenser, float $kgQuantity, Supply $supply): void
+    private function applyTankLevelUpdate(?Tank $tank, Dispenser $dispenser, float $kgQuantity): void
     {
-        if ($supply->unlimited) {
+        if ($kgQuantity <= 0) {
             return;
         }
 
-        $dispenser->prev_level = $dispenser->current_level;
-        $current = (float) $dispenser->current_level;
+        if ($tank) {
+            TankInventoryResolver::deductLevelFromTank($tank, $kgQuantity);
 
-        if ($kgQuantity > $current) {
-            $dispenser->current_level = '0';
-        } else {
-            $dispenser->current_level = (string) ($current - $kgQuantity);
+            return;
         }
+
+        $this->fail(422, ['Dispenser is not linked to a tank. Link the pump to a tank before recording sales.']);
     }
 
     private function applySupplyUpdates(
@@ -361,10 +457,6 @@ class AddSaleService
         $kgQty = (float) $sale->kg_quantity;
         $saleAmount = (float) $sale->amount;
 
-        if ($supply->unlimited && (int) $supply->sold === 0) {
-            return;
-        }
-
         if ($supply->sold == 1) {
             $supplyCostPerKg = $supply->unitCost();
             $_profit = $saleAmount - ($kgQty * $supplyCostPerKg);
@@ -375,12 +467,20 @@ class AddSaleService
             return;
         }
 
+        if ($supply->isUnlimited()) {
+            $unitCost = $supply->unitCost();
+            $supply->profit = (float) ($supply->profit ?? 0) + ($saleAmount - ($kgQty * $unitCost));
+            $supply->save();
+
+            return;
+        }
+
         $available = (float) $supply->available_quantity;
 
         if ($kgQty > $available) {
             $remainingKg = $kgQty - $available;
 
-            if ($dispenser->empty_sale === 'true') {
+            if (TankInventoryResolver::emptySaleEnabled($dispenser)) {
                 $supply->available_quantity = 0;
                 $supply->sold = 1;
                 $salesRows = Sale::query()->where('supply_id', '=', $supply->id)->get();
@@ -400,8 +500,13 @@ class AddSaleService
                 $newSupply = Supply::query()
                     ->where('business_id', $businessId)
                     ->where('location_id', $locationId)
-                    ->where('dispenser_id', $dispenserId)
                     ->where('sold', '0')
+                    ->where(function ($q) use ($dispenserId, $dispenser) {
+                        $q->where('dispenser_id', $dispenserId);
+                        if ($dispenser->tank_id) {
+                            $q->orWhere('tank_id', (string) $dispenser->tank_id);
+                        }
+                    })
                     ->lockForUpdate()
                     ->first();
 

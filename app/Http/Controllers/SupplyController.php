@@ -8,6 +8,8 @@ use Validator;
 use App\Models\Business;
 use App\Models\Dispenser;
 use App\Models\Supply;
+use App\Models\Tank;
+use App\Support\TankInventoryResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Models\Sale;
@@ -36,11 +38,11 @@ class SupplyController extends Controller
             return response()->json(['code' => 403, 'errors' => ['You do not have access to this location.']], 403);
         }
         if($dispenser){
-        $supplies =  Supply::where([['business_id' , '=' , $request->business_id] , ['location_id' , '=' , $location] , ['dispenser_id' , '=' , $dispenser]])->with(['Dispenser' , 'Location' , 'Supplier' , 'Reciever'] )->get();
+        $supplies =  Supply::where([['business_id' , '=' , $request->business_id] , ['location_id' , '=' , $location] , ['dispenser_id' , '=' , $dispenser]])->with(['Dispenser' , 'Tank' , 'Location' , 'Supplier' , 'Reciever'] )->get();
         
         }
         else{
-        $supplies =  Supply::where([['business_id' , '=' , $request->business_id] , ['location_id' , '=' , $location]])->with(['Dispenser' , 'Location' , 'Supplier' , 'Reciever'] )->get();
+        $supplies =  Supply::where([['business_id' , '=' , $request->business_id] , ['location_id' , '=' , $location]])->with(['Dispenser' , 'Tank' , 'Location' , 'Supplier' , 'Reciever'] )->get();
 
         }
       }
@@ -50,10 +52,10 @@ class SupplyController extends Controller
             if ($restrictedIds === []) {
                 $supplies = collect();
             } else {
-                $supplies = $q->whereIn('location_id', $restrictedIds)->with(['Dispenser' , 'Location' , 'Supplier' , 'Reciever'] )->get();
+                $supplies = $q->whereIn('location_id', $restrictedIds)->with(['Dispenser' , 'Tank' , 'Location' , 'Supplier' , 'Reciever'] )->get();
             }
         } else {
-            $supplies = $q->with(['Dispenser' , 'Location' , 'Supplier' , 'Reciever'] )->get();
+            $supplies = $q->with(['Dispenser' , 'Tank' , 'Location' , 'Supplier' , 'Reciever'] )->get();
         }
 
 
@@ -85,6 +87,7 @@ class SupplyController extends Controller
 
         $supply = Supply::with([
             'Dispenser',
+            'Tank',
             'Location',
             'Supplier',
             'Reciever',
@@ -145,17 +148,18 @@ class SupplyController extends Controller
     }
 
     public function addSupply(Request $request){
-        $isUnlimited = filter_var($request->input('unlimited'), FILTER_VALIDATE_BOOLEAN);
+        $unlimited = filter_var($request->input('unlimited', false), FILTER_VALIDATE_BOOLEAN);
 
         $rules = [
             'business_id' => 'required|exists:businesses,id',
             'location_id' => 'required|exists:locations,id',
-            'dispenser_id' => 'required|exists:dispensers,id',
+            'tank_id' => 'required|exists:tanks,id',
             'supplier_id' => 'required',
             'purchased_at' => 'nullable|date',
+            'unlimited' => 'sometimes|boolean',
         ];
 
-        if ($isUnlimited) {
+        if ($unlimited) {
             $rules['unit_cost'] = 'required|numeric|min:0';
         } else {
             $rules['quantity'] = 'required';
@@ -175,26 +179,41 @@ class SupplyController extends Controller
             return $denied;
         }
 
+        $tank = Tank::query()
+            ->whereKey($request->tank_id)
+            ->where('business_id', $request->business_id)
+            ->where('location_id', $request->location_id)
+            ->first();
+
+        if (! $tank) {
+            return response()->json([
+                'code' => 400,
+                'errors' => ['Selected tank is not available at this location.'],
+            ], 400);
+        }
+
       $supply =  new Supply;
       $supply->business_id = $request->business_id;
       $supply->location_id = $request->location_id;
-      $supply->dispenser_id = $request->dispenser_id;
+      $supply->tank_id = (string) $tank->id;
+      $supply->dispenser_id = null;
       $supply->supplier_id = $request->supplier_id;
+      $supply->excess_kg = 0;
       $supply->sold = 0;
       $supply->profit = 0;
-      $supply->excess_kg = 0;
       $supply->purchased_at = Carbon::parse($request->input('purchased_at', now()));
 
-      if ($isUnlimited) {
+      if ($unlimited) {
           $supply->unlimited = true;
           $supply->unit_cost = (string) $request->unit_cost;
           $supply->quantity = '0';
-          $supply->available_quantity = 0;
           $supply->amount = '0';
+          $supply->available_quantity = 0;
+          $supply->prev_quantity = 0;
           $supply->supplied = true;
-          $supply->delivered_at = Carbon::now();
+          $supply->recieved_by = Auth::user()->id;
+          $supply->delivered_at = Carbon::parse($request->input('delivered_at', now()));
       } else {
-          $supply->unlimited = false;
           $supply->quantity = $request->quantity;
           $supply->available_quantity = $request->quantity;
           $supply->amount = $request->amount;
@@ -204,6 +223,99 @@ class SupplyController extends Controller
       $response['message'] = "Supply Added Successfully!!!";
       return response()->json($response ,200);
     }
+
+    /**
+     * Update a pending (not yet delivered) supply order.
+     */
+    public function updatePendingSupply(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'business_id' => 'required|exists:businesses,id',
+            'supply_id' => 'required|exists:supplies,id',
+            'location_id' => 'required|exists:locations,id',
+            'tank_id' => 'required|exists:tanks,id',
+            'supplier_id' => 'required',
+            'quantity' => 'required|numeric|min:0.01',
+            'amount' => 'required|numeric|min:0',
+            'purchased_at' => 'nullable|date',
+            'note' => 'nullable|string',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'code' => 400,
+                'errors' => $validator->messages()->all(),
+            ], 400);
+        }
+
+        if ($denied = $this->denyUnlessCanAccessBusiness($request)) {
+            return $denied;
+        }
+        if ($denied = $this->denyUnlessCanAccessSupplyForUser($request->supply_id)) {
+            return $denied;
+        }
+        if ($denied = $this->denyUnlessHasCapability($request, 'supply.add', (string) $request->input('location_id'))) {
+            return $denied;
+        }
+
+        $supply = Supply::find($request->supply_id);
+        if ((string) $supply->business_id !== (string) $request->business_id) {
+            return response()->json([
+                'code' => 400,
+                'errors' => ['This supply does not belong to this business.'],
+            ], 400);
+        }
+
+        if ($supply->supplied) {
+            return response()->json([
+                'code' => 400,
+                'errors' => ['Only pending supplies can be edited.'],
+            ], 400);
+        }
+
+        if ($supply->isUnlimited()) {
+            return response()->json([
+                'code' => 400,
+                'errors' => ['Unlimited supplies cannot be edited with this action.'],
+            ], 400);
+        }
+
+        $tank = Tank::query()
+            ->whereKey($request->tank_id)
+            ->where('business_id', $request->business_id)
+            ->where('location_id', $request->location_id)
+            ->first();
+
+        if (! $tank) {
+            return response()->json([
+                'code' => 400,
+                'errors' => ['Selected tank is not available at this location.'],
+            ], 400);
+        }
+
+        $quantity = (string) $request->quantity;
+        $supply->location_id = (string) $request->location_id;
+        $supply->tank_id = (string) $tank->id;
+        $supply->dispenser_id = null;
+        $supply->supplier_id = (string) $request->supplier_id;
+        $supply->quantity = $quantity;
+        $supply->available_quantity = (int) round((float) $quantity);
+        $supply->amount = (string) $request->amount;
+        $supply->purchased_at = Carbon::parse($request->input('purchased_at', $supply->purchased_at));
+
+        if ($request->has('note')) {
+            $supply->note = $request->input('note');
+        }
+
+        $supply->save();
+
+        return response()->json([
+            'code' => 200,
+            'message' => 'Supply updated successfully.',
+            'data' => $supply->fresh(['Dispenser', 'Tank', 'Location', 'Supplier', 'Reciever']),
+        ], 200);
+    }
+
     public function confirmSupply(Request $request){
         $validator = Validator::make($request->all(), [
             'business_id' => 'required|exists:businesses,id',
@@ -223,6 +335,9 @@ class SupplyController extends Controller
         if ($denied = $this->denyUnlessCanAccessSupplyForUser($request->supply_id)) {
             return $denied;
         }
+        if ($denied = $this->denyUnlessHasCapability($request, 'supply.manage')) {
+            return $denied;
+        }
 
       $supply = Supply::find($request->supply_id);
       if($request->business_id != $supply->business_id){
@@ -235,9 +350,16 @@ class SupplyController extends Controller
       $supply->supplied = true;
       $supply->save();
 
-      $dispenser  = Dispenser::find($supply->dispenser_id);
-      $dispenser->current_level =  (float)$dispenser->current_level + (float)$supply->quantity;
-      $dispenser->save();
+      if (! $supply->isUnlimited()) {
+          if ($supply->tank_id) {
+              $tank = Tank::find($supply->tank_id);
+              if ($tank) {
+                  TankInventoryResolver::addLevelToTank($tank, (float) $supply->quantity);
+              }
+          } else {
+              TankInventoryResolver::addLevelForDispenser($dispenser, (float) $supply->quantity);
+          }
+      }
       $response['message'] = "Supply Updated Successfully!!!";
       return response()->json($response ,200);
 
@@ -267,6 +389,9 @@ class SupplyController extends Controller
         if ($denied = $this->denyUnlessCanAccessSupplyForUser($request->supply_id)) {
             return $denied;
         }
+        if ($denied = $this->denyUnlessHasCapability($request, 'supply.manage')) {
+            return $denied;
+        }
 
         $supply = Supply::find($request->supply_id);
         if ($request->business_id != $supply->business_id) {
@@ -290,19 +415,19 @@ class SupplyController extends Controller
             ], 400);
         }
 
-        if ($supply->unlimited) {
+        if ($supply->isUnlimited()) {
             DB::transaction(function () use ($supply) {
-                $totalKgSold = (float) Sale::query()
-                    ->where('supply_id', '=', $supply->id)
-                    ->sum('kg_quantity');
+                $sales = Sale::query()->where('supply_id', '=', $supply->id)->get();
+                $totalKg = (float) $sales->sum(fn ($s) => (float) ($s->kg_quantity ?? 0));
+                $totalSalesAmount = (float) $sales->sum(fn ($s) => (float) ($s->amount ?? 0));
+                $unitCost = $supply->unitCost();
+                $costTotal = round($totalKg * $unitCost, 2);
 
-                $unitCost = (float) $supply->unit_cost;
-
-                $supply->quantity = (string) $totalKgSold;
-                $supply->amount = (string) ($totalKgSold * $unitCost);
+                $supply->quantity = (string) $totalKg;
+                $supply->amount = (string) $costTotal;
                 $supply->available_quantity = 0;
                 $supply->prev_quantity = 0;
-                $supply->excess_kg = 0;
+                $supply->profit = round($totalSalesAmount - $costTotal, 2);
                 $supply->sold = 1;
                 $supply->save();
             });
@@ -310,16 +435,16 @@ class SupplyController extends Controller
             $remaining = (float) $supply->available_quantity;
 
             DB::transaction(function () use ($supply, $remaining) {
-                $dispenser = Dispenser::find($supply->dispenser_id);
-                if ($dispenser && $remaining > 0) {
-                    $dispenser->prev_level = $dispenser->current_level;
-                    $level = (float) $dispenser->current_level;
-                    if ($remaining > $level) {
-                        $dispenser->current_level = 0;
-                    } else {
-                        $dispenser->current_level = $level - $remaining;
+                if ($supply->tank_id) {
+                    $tank = Tank::find($supply->tank_id);
+                    if ($tank && $remaining > 0) {
+                        TankInventoryResolver::deductLevelFromTank($tank, $remaining);
                     }
-                    $dispenser->save();
+                } else {
+                    $dispenser = Dispenser::find($supply->dispenser_id);
+                    if ($dispenser && $remaining > 0) {
+                        TankInventoryResolver::deductLevelForDispenser($dispenser, $remaining);
+                    }
                 }
 
                 $supply->excess_kg = (int) round((float) $supply->excess_kg - $remaining);
@@ -394,6 +519,9 @@ class SupplyController extends Controller
             }
             if ((int) $source->sold === 1) {
                 throw new \RuntimeException('already_closed');
+            }
+            if ($source->isUnlimited()) {
+                throw new \RuntimeException('unlimited_not_transferable');
             }
             if ((int) $source->dispenser_id === $destDispenserId) {
                 throw new \RuntimeException('same_dispenser');
@@ -473,18 +601,8 @@ class SupplyController extends Controller
             }
             $source->save();
 
-            $sourceDisp->prev_level = $sourceDisp->current_level;
-            $fromLevel = (float) $sourceDisp->current_level;
-            if ($tKg > $fromLevel) {
-                $sourceDisp->current_level = '0';
-            } else {
-                $sourceDisp->current_level = (string) ($fromLevel - (float) $tKg);
-            }
-            $sourceDisp->save();
-
-            $destDisp->prev_level = $destDisp->current_level;
-            $destDisp->current_level = (string) ((float) $destDisp->current_level + (float) $tKg);
-            $destDisp->save();
+            TankInventoryResolver::deductLevelForDispenser($sourceDisp, (float) $tKg);
+            TankInventoryResolver::addLevelForDispenser($destDisp, (float) $tKg);
 
             $source->refresh();
             $result = [
@@ -525,6 +643,7 @@ class SupplyController extends Controller
             'dispenser_not_found' => ['code' => 400, 'message' => 'Dispenser not found.'],
             'dispenser_business_mismatch' => ['code' => 400, 'message' => 'Dispenser does not belong to this business.'],
             'location_mismatch' => ['code' => 400, 'message' => 'Destination must be a dispenser in the same location as the supply.'],
+            'unlimited_not_transferable' => ['code' => 400, 'message' => 'Unlimited supplies cannot be transferred. Close the batch first.'],
         ];
 
         $key = $e->getMessage();

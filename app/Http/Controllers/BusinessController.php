@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Business;
 use App\Models\Business_User;
+use App\Services\SubscriptionService;
+use App\Services\RoleSeederService;
 
 use Auth;
 use Validator;
@@ -44,6 +46,9 @@ class BusinessController extends Controller
       $userBusiness->user_id = Auth::user()->id;
       $userBusiness->save();
 
+      app(SubscriptionService::class)->createTrialForNewBusiness($business);
+      app(RoleSeederService::class)->seedDefaultRoles($business);
+
       $response['data'] = $business;
       $response['message'] = 'Business Created Successfully!!!';
       return response()->json($response ,200); 
@@ -52,10 +57,8 @@ class BusinessController extends Controller
 
     public function getUserBusiness(){
       $userBusiness = Business_User::where('user_id' , '=' , Auth::user()->id)->with(['Business'])->first();
-      $response['data'] =  $userBusiness['business'] ;
-      return response()->json($response ,200); 
-
-
+      $response['data'] = $userBusiness?->Business;
+      return response()->json($response ,200);
     }
     public function getUserBusinessWithSales(){
       $userBusiness = Business_User::where('user_id' , '=' , Auth::user()->id)->with([

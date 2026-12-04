@@ -6,16 +6,19 @@ use App\Models\Business;
 use App\Models\Dispenser;
 use App\Models\Location;
 use App\Models\Supply;
+use App\Models\Tank;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use Tests\Support\CreatesTankLinkedDispenser;
 use Tests\TestCase;
 
 class CloseSupplyTest extends TestCase
 {
+    use CreatesTankLinkedDispenser;
     use RefreshDatabase;
 
-    /** @return array{0: Business, 1: Location, 2: Dispenser, 3: Supply, 4: User} */
+    /** @return array{0: Business, 1: Location, 2: Dispenser, 3: Supply, 4: User, 5: Tank} */
     private function seedDeliveredOpenSupply(User $owner): array
     {
         $business = new Business;
@@ -38,13 +41,17 @@ class CloseSupplyTest extends TestCase
         $dispenser->name = 'D1';
         $dispenser->capacity = '1000';
         $dispenser->empty_sale = 'false';
-        $dispenser->current_level = '100';
-        $dispenser->prev_level = '100';
         $dispenser->save();
+
+        $tank = $this->linkDispenserToTank($dispenser, [
+            'current_level' => '100',
+            'prev_level' => '100',
+        ]);
 
         $supply = new Supply;
         $supply->business_id = (string) $business->id;
         $supply->location_id = (string) $location->id;
+        $supply->tank_id = (string) $tank->id;
         $supply->dispenser_id = (string) $dispenser->id;
         $supply->quantity = '100';
         $supply->amount = '10000';
@@ -60,13 +67,13 @@ class CloseSupplyTest extends TestCase
         $supply->profit = 100;
         $supply->save();
 
-        return [$business, $location, $dispenser, $supply, $owner];
+        return [$business, $location, $dispenser, $supply, $owner, $tank];
     }
 
     public function test_close_supply_records_remaining_as_negative_surplus(): void
     {
         $owner = User::factory()->create();
-        [$business, $location, $dispenser, $supply] = $this->seedDeliveredOpenSupply($owner);
+        [$business, $location, , $supply, , $tank] = $this->seedDeliveredOpenSupply($owner);
 
         Sanctum::actingAs($owner);
 
@@ -86,15 +93,15 @@ class CloseSupplyTest extends TestCase
         $this->assertSame(-15, (int) $supply->excess_kg);
         $this->assertSame(100, (int) (float) $supply->profit);
 
-        $dispenser->refresh();
-        $this->assertEquals(100.0, (float) $dispenser->prev_level);
-        $this->assertEquals(75.0, (float) $dispenser->current_level);
+        $tank->refresh();
+        $this->assertEquals(100.0, (float) $tank->prev_level);
+        $this->assertEquals(75.0, (float) $tank->current_level);
     }
 
     public function test_close_supply_without_remaining_only_marks_sold(): void
     {
         $owner = User::factory()->create();
-        [$business, $location, $dispenser, $supply] = $this->seedDeliveredOpenSupply($owner);
+        [$business, $location, , $supply, , $tank] = $this->seedDeliveredOpenSupply($owner);
         $supply->available_quantity = 0;
         $supply->excess_kg = 5;
         $supply->save();
@@ -111,18 +118,18 @@ class CloseSupplyTest extends TestCase
         $this->assertSame(1, (int) $supply->sold);
         $this->assertSame(5, (int) $supply->excess_kg);
 
-        $dispenser->refresh();
-        $this->assertEquals(100.0, (float) $dispenser->current_level);
-        $this->assertEquals(100.0, (float) $dispenser->prev_level);
+        $tank->refresh();
+        $this->assertEquals(100.0, (float) $tank->current_level);
+        $this->assertEquals(100.0, (float) $tank->prev_level);
     }
 
-    public function test_close_supply_clamps_dispenser_when_remaining_exceeds_level(): void
+    public function test_close_supply_clamps_tank_when_remaining_exceeds_level(): void
     {
         $owner = User::factory()->create();
-        [$business, $location, $dispenser, $supply] = $this->seedDeliveredOpenSupply($owner);
-        $dispenser->current_level = '10';
-        $dispenser->prev_level = '10';
-        $dispenser->save();
+        [$business, $location, $dispenser, $supply, , $tank] = $this->seedDeliveredOpenSupply($owner);
+        $tank->current_level = '10';
+        $tank->prev_level = '10';
+        $tank->save();
         $supply->available_quantity = 25;
         $supply->save();
 
@@ -134,9 +141,9 @@ class CloseSupplyTest extends TestCase
             'location_id' => (string) $location->id,
         ])->assertOk();
 
-        $dispenser->refresh();
-        $this->assertEquals(10.0, (float) $dispenser->prev_level);
-        $this->assertEquals(0.0, (float) $dispenser->current_level);
+        $tank->refresh();
+        $this->assertEquals(10.0, (float) $tank->prev_level);
+        $this->assertEquals(0.0, (float) $tank->current_level);
     }
 
     public function test_close_fails_if_not_delivered(): void

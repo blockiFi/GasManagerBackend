@@ -27,6 +27,10 @@ class Supply extends Model
         return $this->belongsTo(Dispenser::class);
 
     }
+    public function Tank(): BelongsTo
+    {
+        return $this->belongsTo(Tank::class);
+    }
     public function Supplier(): BelongsTo 
     {
         return $this->belongsTo(Supplier::class);
@@ -46,9 +50,19 @@ class Supply extends Model
         return $this->hasOne(Sale::class)->orderBy('sales_date', 'desc');
     }
 
+    public function isUnlimited(): bool
+    {
+        return (bool) $this->unlimited;
+    }
+
+    public function isOpen(): bool
+    {
+        return (int) $this->sold !== 1;
+    }
+
     public function unitCost(): float
     {
-        if ($this->unlimited && $this->unit_cost !== null && $this->unit_cost !== '') {
+        if ($this->isUnlimited() && $this->unit_cost !== null && $this->unit_cost !== '') {
             return (float) $this->unit_cost;
         }
 

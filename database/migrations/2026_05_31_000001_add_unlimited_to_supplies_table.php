@@ -9,15 +9,24 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('supplies', function (Blueprint $table) {
-            $table->boolean('unlimited')->default(false)->after('sold');
-            $table->string('unit_cost')->nullable()->after('unlimited');
+            if (! Schema::hasColumn('supplies', 'unlimited')) {
+                $table->boolean('unlimited')->default(false)->after('sold');
+            }
+            if (! Schema::hasColumn('supplies', 'unit_cost')) {
+                $table->string('unit_cost')->nullable()->after('unlimited');
+            }
         });
     }
 
     public function down(): void
     {
         Schema::table('supplies', function (Blueprint $table) {
-            $table->dropColumn(['unlimited', 'unit_cost']);
+            if (Schema::hasColumn('supplies', 'unit_cost')) {
+                $table->dropColumn('unit_cost');
+            }
+            if (Schema::hasColumn('supplies', 'unlimited')) {
+                $table->dropColumn('unlimited');
+            }
         });
     }
 };

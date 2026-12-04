@@ -11,6 +11,13 @@ class Dispenser extends Model
 {
     use HasFactory;
 
+    protected function casts(): array
+    {
+        return [
+            'meter_reset_at' => 'datetime',
+        ];
+    }
+
     public function Business(): BelongsTo 
     {
         return $this->belongsTo(Business::class);
@@ -19,6 +26,10 @@ class Dispenser extends Model
     public function Location(): BelongsTo 
     {
         return $this->belongsTo(Location::class);
+    }
+    public function Tank(): BelongsTo
+    {
+        return $this->belongsTo(Tank::class);
     }
     public function Sales(): HasMany
     {

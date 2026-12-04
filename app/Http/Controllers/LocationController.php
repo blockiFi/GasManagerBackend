@@ -9,6 +9,8 @@ use App\Models\Business;
 use App\Models\Location;
 use App\Models\Business_User;
 use App\Models\Price;
+use App\Models\Subscription;
+use App\Services\SubscriptionService;
 
 class LocationController extends Controller
 {
@@ -47,13 +49,20 @@ class LocationController extends Controller
             return response()->json($response, 200);
         }
         if (Auth::user()->id == $business->owner_id) {
-            $business['locations'] = Location::where('business_id', '=', $business->id)->with(['Manager', 'Dispensers'])->get();
+            $locations = Location::where('business_id', '=', $business->id)->with(['Manager', 'Dispensers'])->get();
+            $allowedIds = app(SubscriptionService::class)->allowedLocationIds($business);
+            foreach ($locations as $key => $location) {
+                $locations[$key]['locked'] = ! in_array((string) $location->id, $allowedIds, true);
+            }
+            $business['locations'] = $locations;
             $response['data'] = $business;
         } else {
-            $business['locations'] = Location::where('business_id', '=', $business->id)
-                ->where('manager_id', '=', Auth::user()->id)
-                ->with(['Manager', 'Dispensers'])
-                ->get();
+            $accessibleIds = $this->businessAuth()->userAccessibleLocationIds(Auth::user(), $business->id);
+            $query = Location::where('business_id', '=', $business->id)->with(['Manager', 'Dispensers']);
+            if ($accessibleIds !== null) {
+                $query->whereIn('id', $accessibleIds);
+            }
+            $business['locations'] = $query->get();
             $response['data'] = $business;
         }
 
@@ -110,6 +119,22 @@ class LocationController extends Controller
 
         $isWithTheBusiness = Business_User::where([['business_id', '=', $request->business_id], ['user_id', '=', $request->user_id]])->first();
         if ($isWithTheBusiness) {
+            $business = Business::find($request->business_id);
+            $subscription = $business?->subscription;
+            if (! $subscription) {
+                $subscription = Subscription::query()->where('business_id', '=', $request->business_id)->first();
+            }
+
+            $locationCount = Location::where('business_id', '=', $request->business_id)->count();
+            $maxLocations = $subscription?->planMaxLocations();
+
+            if ($subscription && $subscription->hasAccess() && $maxLocations !== null && $locationCount >= $maxLocations) {
+                return response()->json([
+                    'code' => 403,
+                    'errors' => ['Your current plan allows a maximum of '.$maxLocations.' location(s). Please upgrade your subscription to add more locations.'],
+                ], 403);
+            }
+
             $location = new Location;
             $location->name = $request->name;
             $location->address = $request->address;

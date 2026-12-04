@@ -53,6 +53,13 @@ class AuthController extends Controller
         }
         if(Auth::attempt(['email' => $request->email, 'password' => $request->password])){
             $user = Auth::user();
+            if (isset($user->is_active) && ! $user->is_active) {
+                Auth::logout();
+                return response()->json([
+                    'code' => 403,
+                    'errors' => ['Your account has been deactivated. Please contact support.'],
+                ], 403);
+            }
             $res['token'] = $user->createToken('gasManager')->plainTextToken;
             $res['user'] = $user;
             

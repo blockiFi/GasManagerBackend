@@ -114,6 +114,9 @@ class OperationCostController extends Controller
         if ($denied = $this->denyUnlessCanAccessBusinessAndLocation($request)) {
             return $denied;
         }
+        if ($denied = $this->denyUnlessHasCapability($request, 'cost.add')) {
+            return $denied;
+        }
 
       $oprationalCost = new Operation_Cost;
       $oprationalCost->business_id = $request->business_id;

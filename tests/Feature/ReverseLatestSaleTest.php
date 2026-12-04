@@ -12,10 +12,12 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
+use Tests\Support\CreatesTankLinkedDispenser;
 use Tests\TestCase;
 
 class ReverseLatestSaleTest extends TestCase
 {
+    use CreatesTankLinkedDispenser;
     use RefreshDatabase;
 
     private function seedOwnerBusinessLocationDispenserSupplyPrice(User $owner): array
@@ -40,13 +42,17 @@ class ReverseLatestSaleTest extends TestCase
         $dispenser->name = 'D1';
         $dispenser->capacity = '1000';
         $dispenser->empty_sale = 'false';
-        $dispenser->current_level = '40';
-        $dispenser->prev_level = '50';
         $dispenser->save();
+
+        $tank = $this->linkDispenserToTank($dispenser, [
+            'current_level' => '40',
+            'prev_level' => '50',
+        ]);
 
         $supply = new Supply;
         $supply->business_id = (string) $business->id;
         $supply->location_id = (string) $location->id;
+        $supply->tank_id = (string) $tank->id;
         $supply->dispenser_id = (string) $dispenser->id;
         $supply->quantity = '100';
         $supply->amount = '10000';
@@ -61,15 +67,15 @@ class ReverseLatestSaleTest extends TestCase
         $supply->profit = 0;
         $supply->save();
 
-        return [$business, $location, $dispenser, $supply];
+        return [$business, $location, $dispenser, $supply, $tank];
     }
 
-    public function test_owner_can_reverse_latest_sale_and_restores_dispenser_and_supply(): void
+    public function test_owner_can_reverse_latest_sale_and_restores_tank_and_supply(): void
     {
         Storage::fake('public');
 
         $owner = User::factory()->create();
-        [$business, $location, $dispenser, $supply] = $this->seedOwnerBusinessLocationDispenserSupplyPrice($owner);
+        [$business, $location, $dispenser, $supply, $tank] = $this->seedOwnerBusinessLocationDispenserSupplyPrice($owner);
 
         $sale = new Sale;
         $sale->business_id = (string) $business->id;
@@ -108,9 +114,9 @@ class ReverseLatestSaleTest extends TestCase
         $this->assertDatabaseMissing('sales', ['id' => $sale->id]);
         $this->assertDatabaseMissing('sale__reciepts', ['sales_id' => (string) $sale->id]);
 
-        $dispenser->refresh();
-        $this->assertEquals(50.0, (float) $dispenser->current_level);
-        $this->assertEquals(50.0, (float) $dispenser->prev_level);
+        $tank->refresh();
+        $this->assertEquals(50.0, (float) $tank->current_level);
+        $this->assertEquals(50.0, (float) $tank->prev_level);
 
         $supply->refresh();
         $this->assertSame(80, (int) $supply->available_quantity);

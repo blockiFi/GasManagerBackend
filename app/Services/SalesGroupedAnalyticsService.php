@@ -111,7 +111,7 @@ class SalesGroupedAnalyticsService
                 foreach ($groupedSupplies[$group] as $supply) {
                     $supplyRows[] = $supply->load('LastSale')->toArray();
                     $totalExcessKg += $supply->excess_kg;
-                    $ExcessKgProfit += $supply->unitCost() * $supply->excess_kg;
+                    $ExcessKgProfit += $supply->unitCost() * (float) $supply->excess_kg;
                 }
             }
 

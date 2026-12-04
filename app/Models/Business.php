@@ -6,9 +6,18 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 class Business extends Model
 {
     use HasFactory;
+
+    protected function casts(): array
+    {
+        return [
+            'is_active' => 'boolean',
+            'suspended_at' => 'datetime',
+        ];
+    }
 
     public function Owner(): BelongsTo 
     {
@@ -56,5 +65,19 @@ class Business extends Model
     {
         return $this->hasMany(Business_User::class);
     }
-    
+
+    public function subscription(): HasOne
+    {
+        return $this->hasOne(Subscription::class);
+    }
+
+    public function roles(): HasMany
+    {
+        return $this->hasMany(BusinessRole::class, 'business_id');
+    }
+
+    public function isSuspended(): bool
+    {
+        return ! $this->is_active || $this->suspended_at !== null;
+    }
 }
